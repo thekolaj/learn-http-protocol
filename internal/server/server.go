@@ -6,21 +6,27 @@ import (
 	"net"
 	"sync/atomic"
 
+	"github.com/thekolaj/learn-http-protocol/internal/request"
 	"github.com/thekolaj/learn-http-protocol/internal/response"
 )
 
+type Handler func(w *response.Writer, req *request.Request)
+
+// Server is an HTTP 1.1 server
 type Server struct {
+	handler  Handler
 	listener net.Listener
 	closed   atomic.Bool
 }
 
-func Serve(port int) (*Server, error) {
+func Serve(port int, handler Handler) (*Server, error) {
 	listener, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
 	if err != nil {
 		return nil, err
 	}
 	s := &Server{
 		listener: listener,
+		handler:  handler,
 	}
 	go s.listen()
 	return s, nil
@@ -50,9 +56,14 @@ func (s *Server) listen() {
 
 func (s *Server) handle(conn net.Conn) {
 	defer conn.Close()
-	_ = response.WriteStatusLine(conn, response.StatusCodeSuccess)
-	headers := response.GetDefaultHeaders(0)
-	if err := response.WriteHeaders(conn, headers); err != nil {
-		fmt.Printf("error: %v\n", err)
+	w := response.NewWriter(conn)
+	req, err := request.RequestFromReader(conn)
+	if err != nil {
+		_ = w.WriteStatusLine(response.StatusCodeBadRequest)
+		_ = w.WriteHeaders(response.GetDefaultHeaders(len(err.Error())))
+		_, _ = w.WriteBody([]byte(err.Error()))
+		return
 	}
+
+	s.handler(w, req)
 }
